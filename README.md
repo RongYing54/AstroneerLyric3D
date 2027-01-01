@@ -1,4 +1,4 @@
-# AstroneerLyric3D · 《异星探险家》3D 悬浮歌词
+# 异星探险家 3D 歌词试验版 1
 
 在《异星探险家》（Astroneer，Steam 版 / UE 4.27 / UE4SS v4.0.0）**游戏画面内**渲染真正的 3D 悬浮歌词：锚定在玩家头顶上方约 1 米的世界坐标，随相机视角产生透视缩放与跟随。
 
@@ -80,4 +80,4 @@ mods.txt               # UE4SS mods.txt 示例（包含 Astro3DLyrics : 1）
 
 ## 致谢
 
-参考了 GitHub 上的 UE4SS/UMG 用法文档与开源歌词生命周期实现（如 `ZHIZHU4410/PeakDangoMusic` 的 `WorldLyrics` 行生命周期思路）。本项目未包含游戏本体资源，仅通过游戏内已加载字体资产路径引用官方字体。
+参考了 GitHub 上的 UE4SS/UMG 用法文档与开源歌词生命周期实现（如 `ZHIHU4410/PeakDangoMusic` 的 `WorldLyrics` 行生命周期思路）。本项目未包含游戏本体资源，仅通过游戏内已加载字体资产路径引用官方字体。
