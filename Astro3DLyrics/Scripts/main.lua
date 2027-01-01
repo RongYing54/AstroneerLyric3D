@@ -65,14 +65,25 @@ do
 end
 
 -- ----------------------------- configuration -----------------------------
+local bridgeAppData = os.getenv and os.getenv("LOCALAPPDATA")
+if not bridgeAppData or bridgeAppData == "" then
+    local userProfile = os.getenv and os.getenv("USERPROFILE")
+    if userProfile and userProfile ~= "" then
+        bridgeAppData = userProfile .. "\\AppData\\Local"
+    else
+        bridgeAppData = "."
+    end
+end
+
 local CFG = {
-    bridgePath = ((os.getenv and os.getenv("LOCALAPPDATA")) or "C:\\Users\\Administrator\\AppData\\Local") .. "\\AstroneerLyric3D\\lyrics_state.txt",
+    bridgePath = bridgeAppData .. "\\AstroneerLyric3D\\lyrics_state.txt",
     anchorHeightCm = 300.0,     -- world anchor height above the player root
     nextOffsetRightCm = 55.0,   -- next line visual offset to camera-right (world cm)
     nextOffsetDownCm = 64.0,    -- next line visual offset downward (world cm)
     refDistanceCm = 1020.0,     -- camera distance where scale = 1.0
     currentFont = 27,           -- current line base UMG (design) font size (x1.333 DPI = 36 px)
     nextFont = 16,              -- next line base UMG (design) font size (x1.333 DPI = 21 px)
+    baseFontPx = 24.0,          -- companion default fontSizePx=24 maps to the stable 27/16 in-game sizes
     minScale = 0.45,
     maxScale = 1.75,
     followRate = 11.0,          -- smooth anchor follow speed
@@ -86,6 +97,46 @@ local COLOR = {
     wait = {R=0.80, G=0.92, B=1.00, A=1.0},
     next = {R=0.60, G=0.84, B=1.00, A=0.92},
 }
+
+-- Companion writes optional style keys (mainHex/sungHex/nextHex/fontPx) into the bridge file,
+-- so desktop lyrics and in-game 3D lyrics share colors and font size. Older bridge files fall back.
+local function ParseHexColor(hex, alpha, fallback)
+    if type(hex) == "string" and #hex == 6 then
+        local n = tonumber(hex, 16)
+        if n then
+            return {
+                R = math.floor(n / 65536) / 255.0,
+                G = math.floor((n % 65536) / 256) / 255.0,
+                B = (n % 256) / 255.0,
+                A = alpha or 1.0,
+            }
+        end
+    end
+    return fallback
+end
+
+local function ApplyBridgeStyle(bridge)
+    if not bridge then return end
+    local mainC = ParseHexColor(bridge.mainHex, 1.0, COLOR.rest)
+    local sungC = ParseHexColor(bridge.sungHex, 1.0, COLOR.sung)
+    local nextC = ParseHexColor(bridge.nextHex, 0.92, COLOR.next)
+    COLOR.rest = mainC
+    COLOR.wait = {R=mainC.R, G=mainC.G, B=mainC.B, A=1.0}
+    COLOR.sung = sungC
+    COLOR.next = nextC
+end
+
+local function BridgeFonts(bridge)
+    local px = bridge and tonumber(bridge.fontPx)
+    if not px or px < 16 then px = CFG.baseFontPx end
+    if px > 96 then px = 96 end
+    local f = px / CFG.baseFontPx
+    local cur = math.floor(CFG.currentFont * f + 0.5)
+    local nxt = math.floor(CFG.nextFont * f + 0.5)
+    if cur < 12 then cur = 12 end
+    if nxt < 8 then nxt = 8 end
+    return cur, nxt
+end
 
 -- ----------------------------- bridge parsing -----------------------------
 local function ReadBridge()
@@ -124,6 +175,7 @@ local S = {
     builtCount = 0,
     lastRender = {},
     layoutLogged = false,
+    lyricsHidden = false,
     vw = 1920, vh = 1080,
     layoutLib = nil,
     createdWidgets = {},
@@ -416,6 +468,8 @@ local function Render(pc, dt, now)
     local b = ReadBridge()
     if b then S.lastBridge = b end
     local bridge = S.lastBridge
+    ApplyBridgeStyle(bridge)
+    local baseCurFont, baseNextFont = BridgeFonts(bridge)
     local current = bridge and bridge.current or ""
     local nextLine = bridge and bridge.next or ""
     local sung = bridge and bridge.sung or ""
@@ -461,8 +515,8 @@ local function Render(pc, dt, now)
     local scale = CFG.refDistanceCm / depth
     if scale < CFG.minScale then scale = CFG.minScale end
     if scale > CFG.maxScale then scale = CFG.maxScale end
-    local curFont = math.floor(CFG.currentFont * scale + 0.5)
-    local nxtFont = math.floor(CFG.nextFont * scale + 0.5)
+    local curFont = math.floor(baseCurFont * scale + 0.5)
+    local nxtFont = math.floor(baseNextFont * scale + 0.5)
 
     -- Current line text: split karaoke into gold prefix + light suffix.
     if karaoke < 0 then
@@ -598,7 +652,7 @@ local function Tick()
         S.escSnap = nil
         S.stableTicks = 0
         -- If a pause flag was active across a controller/save change, make sure the widget is visible again.
-        if S.widget ~= nil and Valid(S.widget) then pcall(function() S.widget:SetVisibility(4) end) end
+        if S.widget ~= nil and Valid(S.widget) then pcall(function() S.widget:SetVisibility(S.lyricsHidden and 1 or 4) end) end
     end
 
     -- Pause/exit menu: the Esc keybind has already removed our widget while it was still valid.
@@ -624,10 +678,19 @@ local function Tick()
         if not closed then return false end
         S.escMenu = false; S.escSnap = nil
         if S.widget ~= nil and Valid(S.widget) then
-            pcall(function() S.widget:SetVisibility(4) end)
+            pcall(function() S.widget:SetVisibility(S.lyricsHidden and 1 or 4) end)
         end
         Log("escMenu cleared: camera/pawn moved (resumed via button) -> widget shown")
     end
+
+    -- F8 hotkey toggled 3D lyrics off: keep the widget alive but collapsed, skip rendering/rebuilding.
+    if S.lyricsHidden then
+        if S.widget ~= nil and Valid(S.widget) then
+            pcall(function() S.widget:SetVisibility(1) end)
+        end
+        return false
+    end
+
     if S.widget == nil or not Valid(S.widget) then
         -- Only create once the player is actually in gameplay: the title screen shares the same map and
         -- PlayerController class, but its orbit camera sits thousands of cm away / off-screen.
@@ -687,7 +750,7 @@ do
                 -- on the next Esc). Just show the same widget again.
                 S.escMenu = false; S.escSnap = nil
                 if S.widget ~= nil and Valid(S.widget) then
-                    pcall(function() S.widget:SetVisibility(4) end)
+                    if not S.lyricsHidden then pcall(function() S.widget:SetVisibility(4) end) end
                     Log("Esc resume -> widget shown again (same widget, no rebuild)")
                 else
                     Log("Esc resume -> no valid widget, rebuild allowed")
@@ -724,10 +787,30 @@ do
     Log("RegisterKeyBind ESC ok=" .. tostring(okK) .. " err=" .. tostring(errK))
 end
 
+-- F8: show / hide 3D lyrics (user-requested hotkey; does not change lyric timing offset).
+do
+    local okV, errV = pcall(function()
+        RegisterKeyBind(Key.F8, function()
+            if S.escMenu then
+                Log("F8 ignored while Esc pause menu is active")
+                return
+            end
+            if not (S.widget ~= nil and Valid(S.widget)) then
+                Log("F8 ignored (no active lyric widget)")
+                return
+            end
+            S.lyricsHidden = not S.lyricsHidden
+            local okSet, errSet = pcall(function() S.widget:SetVisibility(S.lyricsHidden and 1 or 4) end)
+            Log("F8 toggle 3D lyrics -> hidden=" .. tostring(S.lyricsHidden) .. " ok=" .. tostring(okSet) .. " err=" .. tostring(errSet))
+        end)
+    end)
+    Log("RegisterKeyBind F8 ok=" .. tostring(okV) .. " err=" .. tostring(errV))
+end
+
 if LoopInGameThreadWithDelay then
     S.handle = LoopInGameThreadWithDelay(100, Tick)
-    Log("loaded; version=1.4.1; bridge=" .. CFG.bridgePath .. "; handle=" .. tostring(S.handle))
+    Log("loaded; version=1.5.8; bridge=" .. CFG.bridgePath .. "; handle=" .. tostring(S.handle))
 else
     LoopAsync(100, Tick)
-    Log("loaded; version=1.4.1 (LoopAsync); bridge=" .. CFG.bridgePath)
+    Log("loaded; version=1.5.8 (LoopAsync); bridge=" .. CFG.bridgePath)
 end
